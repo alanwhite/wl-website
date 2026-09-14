@@ -53,8 +53,25 @@ let cached: { secret: string; issuedAt: number; fingerprint: string } | null = n
 /** A current client secret: reused for a day, then replaced long before Apple's limit. */
 export function getAppleClientSecret(config: AppleKeyConfig, now = Math.floor(Date.now() / 1000)): string {
   const fingerprint = createHash("sha256").update(JSON.stringify(config)).digest("hex");
-  if (!cached || cached.fingerprint !== fingerprint || now - cached.issuedAt >= APPLE_SECRET_REFRESH_SECONDS) {
+  const age = cached ? now - cached.issuedAt : Infinity;
+  // Also regenerate if the clock has moved backwards: Apple rejects an iat in the future.
+  if (!cached || cached.fingerprint !== fingerprint || age < 0 || age >= APPLE_SECRET_REFRESH_SECONDS) {
     cached = { secret: createAppleClientSecret(config, now), issuedAt: now, fingerprint };
   }
   return cached.secret;
+}
+
+/**
+ * Options for next-auth's Apple provider with `clientSecret` as a getter. Auth.js
+ * merges provider options afresh on every request, reading the getter each time,
+ * so the secret stays current without rebuilding the (static) Auth.js config.
+ */
+export function appleProviderOptions(config: AppleKeyConfig) {
+  return {
+    clientId: config.clientId,
+    get clientSecret() {
+      return getAppleClientSecret(config);
+    },
+    allowDangerousEmailAccountLinking: true,
+  };
 }
