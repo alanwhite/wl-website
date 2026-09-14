@@ -1,4 +1,5 @@
 import NextAuth from "next-auth";
+import type { Provider } from "next-auth/providers";
 import { PrismaAdapter } from "@auth/prisma-adapter";
 import GitHub from "next-auth/providers/github";
 import Google from "next-auth/providers/google";
@@ -7,8 +8,9 @@ import Apple from "next-auth/providers/apple";
 import Credentials from "next-auth/providers/credentials";
 import Passkey from "next-auth/providers/passkey";
 import { prisma } from "./prisma";
+import { appleKeyConfigFromEnv, getAppleClientSecret } from "./apple-client-secret";
 
-const providers = [];
+const providers: Provider[] = [];
 
 if (process.env.AUTH_GITHUB_ID) {
   providers.push(GitHub({
@@ -34,36 +36,12 @@ if (process.env.AUTH_FACEBOOK_ID) {
   }));
 }
 
-// Apple Sign In — generates JWT client secret synchronously using Node crypto.
-// Env vars needed: AUTH_APPLE_ID, AUTH_APPLE_TEAM_ID, AUTH_APPLE_KEY_ID, AUTH_APPLE_KEY_CONTENTS
-if (process.env.AUTH_APPLE_ID && process.env.AUTH_APPLE_KEY_CONTENTS) {
-  const crypto = require("crypto");
-  const keyContents = process.env.AUTH_APPLE_KEY_CONTENTS
-    .replace(/\\\\n/g, "\n")
-    .replace(/\\n/g, "\n");
-  const header = Buffer.from(JSON.stringify({
-    alg: "ES256",
-    kid: process.env.AUTH_APPLE_KEY_ID,
-  })).toString("base64url");
-  const now = Math.floor(Date.now() / 1000);
-  const payload = Buffer.from(JSON.stringify({
-    iss: process.env.AUTH_APPLE_TEAM_ID,
-    iat: now,
-    exp: now + 15552000, // 180 days
-    aud: "https://appleid.apple.com",
-    sub: process.env.AUTH_APPLE_ID,
-  })).toString("base64url");
-  const signer = crypto.createSign("SHA256");
-  signer.update(header + "." + payload);
-  const appleClientSecret = header + "." + payload + "." +
-    signer.sign({ key: keyContents, dsaEncoding: "ieee-p1363" }, "base64url");
-
-  providers.push(Apple({
-    clientId: process.env.AUTH_APPLE_ID,
-    clientSecret: appleClientSecret,
-    allowDangerousEmailAccountLinking: true,
-  }));
-}
+// Apple Sign In is added per request in the NextAuth config below: its client secret
+// is a signed JWT with a six-month limit, created on demand and replaced daily
+// (see apple-client-secret.ts). Env vars: AUTH_APPLE_ID, AUTH_APPLE_TEAM_ID,
+// AUTH_APPLE_KEY_ID, AUTH_APPLE_KEY_CONTENTS
+const appleKey = appleKeyConfigFromEnv();
+const appleProviderIndex = providers.length;
 
 // Test credentials provider — gated behind AUTH_CREDENTIALS_TEST=true
 const credentialsEnabled = process.env.AUTH_CREDENTIALS_TEST === "true";
@@ -175,9 +153,21 @@ const adapter = {
   },
 };
 
-export const { handlers, auth, signIn, signOut } = NextAuth({
+function currentProviders() {
+  if (!appleKey) return providers;
+  const withApple = [...providers];
+  withApple.splice(appleProviderIndex, 0, Apple({
+    clientId: appleKey.clientId,
+    clientSecret: getAppleClientSecret(appleKey),
+    allowDangerousEmailAccountLinking: true,
+  }));
+  return withApple;
+}
+
+// Lazy config: built per request, so the Apple provider always has a current secret.
+export const { handlers, auth, signIn, signOut } = NextAuth(() => ({
   adapter: adapter as any,
-  providers,
+  providers: currentProviders(),
   session: { strategy: sessionStrategy },
   pages: {
     signIn: "/login",
@@ -234,4 +224,4 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       return session;
     },
   },
-});
+}));
