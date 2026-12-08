@@ -15,6 +15,7 @@ async function requireAdmin() {
 }
 
 export async function getTiers() {
+  await requireAdmin();
   return prisma.membershipTier.findMany({ orderBy: { level: "asc" } });
 }
 
