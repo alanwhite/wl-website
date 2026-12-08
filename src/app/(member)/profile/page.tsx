@@ -11,6 +11,7 @@ import { getNotificationTypes, getNotificationDefaults } from "@/lib/config";
 import { NotificationPreferences } from "@/components/profile/notification-preferences";
 import { PushSubscriptionManager } from "@/components/profile/push-subscription";
 import { InstallApp } from "@/components/profile/install-app";
+import { CalendarFeed } from "@/components/profile/calendar-feed";
 import { SetupSummary, type SetupStep } from "@/components/profile/setup-summary";
 import { getVapidPublicKey, isPushEnabled } from "@/lib/push";
 import { cn } from "@/lib/utils";
@@ -23,7 +24,7 @@ export default async function ProfilePage() {
   const session = await auth();
   if (!session?.user) redirect("/login");
 
-  const [profile, userRoles, authenticators, notifTypes, notifDefaults, savedPrefs, pushSubCount] = await Promise.all([
+  const [profile, userRoles, authenticators, notifTypes, notifDefaults, savedPrefs, pushSubCount, feedToken] = await Promise.all([
     prisma.userProfile.findUnique({
       where: { userId: session.user.id },
     }),
@@ -49,6 +50,10 @@ export default async function ProfilePage() {
       select: { channel: true, type: true, enabled: true },
     }),
     prisma.pushSubscription.count({ where: { userId: session.user.id } }),
+    prisma.user.findUnique({
+      where: { id: session.user.id },
+      select: { calendarFeedToken: true },
+    }),
   ]);
 
   const vapidPublicKey = getVapidPublicKey();
@@ -160,6 +165,17 @@ export default async function ProfilePage() {
               vapidPublicKey={vapidPublicKey}
               hasSubscription={pushSubCount > 0}
             />
+          </CardContent>
+        </Card>
+      )}
+
+      {session.user.status === "APPROVED" && (
+        <Card id="calendar-feed" className="scroll-mt-20">
+          <CardHeader>
+            <CardTitle className="text-lg">Calendar subscription</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <CalendarFeed token={feedToken?.calendarFeedToken ?? null} />
           </CardContent>
         </Card>
       )}

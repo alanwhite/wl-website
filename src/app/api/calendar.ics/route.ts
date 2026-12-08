@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
-import { getSiteInfo, getSiteTimezone } from "@/lib/config";
-import { NextResponse } from "next/server";
+import { getSiteInfo, getSiteTimezone, canAccessProjectArtifact } from "@/lib/config";
+import { SYSTEM_LEVELS } from "@/lib/auth-helpers";
+import { NextRequest, NextResponse } from "next/server";
 
 function escapeIcal(text: string): string {
   return text.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\n/g, "\\n");
@@ -51,7 +52,42 @@ function recurrenceToRRule(recurrence: string): string | null {
   }
 }
 
-export async function GET() {
+/**
+ * Resolve an optional ?token= into the member it belongs to, with the role
+ * slugs and tier level needed for the access checks. Returns null when no
+ * token was supplied; returns "invalid" when one was supplied but does not
+ * match an approved member.
+ */
+async function resolveFeedUser(token: string | null) {
+  if (!token) return null;
+
+  const user = await prisma.user.findUnique({
+    where: { calendarFeedToken: token },
+    select: {
+      status: true,
+      tierLevel: true,
+      userRoles: { select: { role: { select: { slug: true } } } },
+    },
+  });
+
+  if (!user || user.status !== "APPROVED") return "invalid" as const;
+
+  return {
+    tierLevel: user.tierLevel,
+    roleSlugs: user.userRoles.map((ur) => ur.role.slug),
+  };
+}
+
+export async function GET(req: NextRequest) {
+  const feedUser = await resolveFeedUser(req.nextUrl.searchParams.get("token"));
+
+  // A token that does not match an approved member is reported as not found
+  // rather than falling back to the public feed, so a stale or guessed token
+  // is obvious to whoever is using it.
+  if (feedUser === "invalid") {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
   const [allEvents, siteInfo, timezone] = await Promise.all([
     prisma.calendarEvent.findMany({
       orderBy: { startDate: "asc" },
@@ -61,12 +97,22 @@ export async function GET() {
     getSiteTimezone(),
   ]);
 
-  // The ICS feed URL is unauthenticated, so exclude events that live inside a
-  // restricted project (events with their own targeting are already included
-  // by long-standing subscribe-URL behaviour; the project gate is stricter).
-  const events = allEvents.filter(
-    (e) => !e.project || (e.project.targetRoleSlugs.length === 0 && e.project.targetMinTierLevel == null),
-  );
+  // With a valid token, publish exactly what that member can see on the
+  // calendar page: the project gate layered with the event's own targeting.
+  // Without one the feed is unauthenticated, so publish only events that are
+  // not targeted at all — which keeps existing public subscriptions working
+  // for open events while no longer leaking restricted ones.
+  const events = feedUser
+    ? feedUser.tierLevel >= SYSTEM_LEVELS.ADMIN
+      ? allEvents
+      : allEvents.filter((e) => canAccessProjectArtifact(feedUser, e, e.project))
+    : allEvents.filter(
+        (e) =>
+          e.targetRoleSlugs.length === 0 &&
+          e.targetMinTierLevel == null &&
+          (!e.project ||
+            (e.project.targetRoleSlugs.length === 0 && e.project.targetMinTierLevel == null)),
+      );
 
   const domain = process.env.AUTH_URL?.replace(/^https?:\/\//, "") ?? "localhost";
 
@@ -124,7 +170,8 @@ export async function GET() {
     headers: {
       "Content-Type": "text/calendar; charset=utf-8",
       "Content-Disposition": "attachment; filename=calendar.ics",
-      "Cache-Control": "public, max-age=300",
+      // A personal feed must never be cached by a shared proxy.
+      "Cache-Control": feedUser ? "private, no-store" : "public, max-age=300",
     },
   });
 }
