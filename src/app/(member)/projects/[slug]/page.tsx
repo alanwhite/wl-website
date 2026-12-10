@@ -18,6 +18,9 @@ import {
   canManageAnnouncements,
   getFormCreatorRoles,
   canCreateForms,
+  getLayoutManagerRoles,
+  canManageLayouts,
+  canEditLayoutPlan,
 } from "@/lib/config";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
@@ -34,6 +37,7 @@ import {
   ExternalLink,
   FolderOpen,
   ListTodo,
+  Map,
   MapPin,
   Megaphone,
   Pencil,
@@ -82,6 +86,9 @@ export default async function ProjectDetailPage({
         orderBy: { createdAt: "desc" },
         include: { _count: { select: { submissions: { where: { status: "pending" } } } } },
       },
+      layoutPlans: {
+        orderBy: { updatedAt: "desc" },
+      },
     },
   });
 
@@ -95,6 +102,7 @@ export default async function ProjectDetailPage({
     calendarManagerRoles,
     announcementManagerRoles,
     formCreatorRoles,
+    layoutManagerRoles,
   ] = await Promise.all([
     getProjectManagerRoles(),
     getProjectLabel(),
@@ -103,6 +111,7 @@ export default async function ProjectDetailPage({
     getCalendarManagerRoles(),
     getAnnouncementManagerRoles(),
     getFormCreatorRoles(),
+    getLayoutManagerRoles(),
   ]);
 
   const isManager = canManageProjects(session.user, projectManagerRoles);
@@ -120,6 +129,8 @@ export default async function ProjectDetailPage({
   const canAddAnnouncements = isContributor && canManageAnnouncements(session.user, announcementManagerRoles);
   const canAddForms = isContributor && canCreateForms(session.user, formCreatorRoles);
   const managesForms = isAdmin || canCreateForms(session.user, formCreatorRoles);
+  const isLayoutManager = canManageLayouts(session.user, layoutManagerRoles);
+  const canAddLayouts = isContributor && isLayoutManager;
 
   // Layered filtering: the project gate has passed, now apply each artifact's own targeting
   const polls = isAdmin ? project.polls : project.polls.filter((p) => canAccessPoll(session.user, p));
@@ -137,12 +148,18 @@ export default async function ProjectDetailPage({
       f.managerRoleSlugs.some((s) => session.user.roleSlugs?.includes(s)),
   );
 
+  // Layout plan read gate (project gate already passed at the page level)
+  const layoutPlans = isAdmin
+    ? project.layoutPlans
+    : project.layoutPlans.filter((lp) => canAccessPoll(session.user, lp));
+
   const isEmpty =
     polls.length === 0 &&
     categories.length === 0 &&
     events.length === 0 &&
     project.announcements.length === 0 &&
-    visibleForms.length === 0;
+    visibleForms.length === 0 &&
+    layoutPlans.length === 0;
 
   function sectionHeader(icon: React.ReactNode, title: string, addHref?: string, addLabel?: string) {
     return (
@@ -331,6 +348,44 @@ export default async function ProjectDetailPage({
               </div>
             </details>
           )}
+        </section>
+      )}
+
+      {/* Layout plans */}
+      {(layoutPlans.length > 0 || canAddLayouts) && (
+        <section className="space-y-3">
+          {sectionHeader(
+            <Map className="h-4 w-4" />,
+            "Layout Plans",
+            canAddLayouts ? `/layouts/new?projectId=${project.id}` : undefined,
+            "New Layout",
+          )}
+          {layoutPlans.length === 0 && <p className="text-sm text-muted-foreground">No layout plans yet.</p>}
+          {layoutPlans.map((lp) => {
+            const canEdit = isLayoutManager || isAdmin || canEditLayoutPlan(session.user, lp);
+            return (
+              <Link key={lp.id} href={`/layouts/${lp.id}`} className="block">
+                <Card className="transition-colors hover:bg-muted/50">
+                  <CardContent className="py-4">
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-semibold">{lp.title}</h3>
+                      {canEdit ? (
+                        <Badge className="text-xs">Can edit</Badge>
+                      ) : (
+                        <Badge variant="secondary" className="text-xs">View only</Badge>
+                      )}
+                    </div>
+                    {lp.description && (
+                      <p className="mt-1 text-sm text-muted-foreground line-clamp-2">{lp.description}</p>
+                    )}
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Updated {format(lp.updatedAt, "d MMM yyyy")} · version {lp.version}
+                    </p>
+                  </CardContent>
+                </Card>
+              </Link>
+            );
+          })}
         </section>
       )}
 
