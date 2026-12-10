@@ -45,5 +45,6 @@ export async function sendNewsletter(formData: FormData) {
 }
 
 export async function listCampaigns() {
+  await requireAdmin();
   return getCampaigns();
 }

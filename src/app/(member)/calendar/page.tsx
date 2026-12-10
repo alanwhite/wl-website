@@ -19,6 +19,11 @@ export default async function CalendarPage() {
   const managerRoles = await getCalendarManagerRoles();
   const canManage = canManageCalendar(session.user, managerRoles);
 
+  const feedToken = await prisma.user.findUnique({
+    where: { id: session.user.id },
+    select: { calendarFeedToken: true },
+  });
+
   const events = await prisma.calendarEvent.findMany({
     where: {
       OR: [
@@ -46,7 +51,7 @@ export default async function CalendarPage() {
       <div className="flex items-center justify-between">
         <h1 className="text-2xl font-bold">Calendar</h1>
         <div className="flex gap-2">
-          <CalendarSubscribe />
+          <CalendarSubscribe token={feedToken?.calendarFeedToken ?? null} />
           {canManage && (
             <Button asChild size="sm">
               <Link href="/calendar/create">

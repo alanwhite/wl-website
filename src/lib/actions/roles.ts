@@ -15,6 +15,7 @@ async function requireAdmin() {
 }
 
 export async function getRoles() {
+  await requireAdmin();
   return prisma.role.findMany({
     orderBy: { name: "asc" },
     include: { requiredRole: { select: { id: true, name: true } } },

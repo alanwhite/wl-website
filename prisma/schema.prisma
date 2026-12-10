@@ -157,6 +157,9 @@ model User {
   transactionsCreated Transaction[]   @relation("TransactionCreator")
   formSubmissions   FormSubmission[]
   newsletterOptIn           Boolean           @default(false)
+  // Secret for the personal calendar feed (/api/calendar.ics?token=...).
+  // Null until the member creates one; regenerable from their profile.
+  calendarFeedToken         String?           @unique
   notificationPreferences   NotificationPreference[]
   pushSubscriptions         PushSubscription[]
   groups                    Group[]           @relation("GroupMembers")

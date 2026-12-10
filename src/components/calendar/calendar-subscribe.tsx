@@ -5,11 +5,19 @@ import { Button } from "@/components/ui/button";
 import { LinkIcon, Check } from "lucide-react";
 import { toast } from "sonner";
 
-export function CalendarSubscribe() {
+/**
+ * `token` is the member's personal feed secret, when they have created one.
+ * With it the subscription includes events limited to their roles or tier;
+ * without it the public feed carries only untargeted events, and the member
+ * can create a personal link from their profile.
+ */
+export function CalendarSubscribe({ token }: { token?: string | null } = {}) {
   const [copied, setCopied] = useState(false);
 
   function handleSubscribe() {
-    const url = `${window.location.origin}/api/calendar.ics`;
+    const url = token
+      ? `${window.location.origin}/api/calendar.ics?token=${token}`
+      : `${window.location.origin}/api/calendar.ics`;
     const webcalUrl = url.replace(/^https?:/, "webcal:");
 
     // Try to open webcal URL (works on iOS/macOS)
@@ -18,7 +26,11 @@ export function CalendarSubscribe() {
     // Also copy to clipboard as fallback
     navigator.clipboard.writeText(url).then(() => {
       setCopied(true);
-      toast.success("Calendar URL copied — paste it into your calendar app if it didn't open automatically");
+      toast.success(
+        token
+          ? "Calendar URL copied — paste it into your calendar app if it didn't open automatically"
+          : "Calendar URL copied. This public feed shows open events only — create a personal link on your profile to include events limited to your roles or tier.",
+      );
       setTimeout(() => setCopied(false), 3000);
     }).catch(() => {});
   }
